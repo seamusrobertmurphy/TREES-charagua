@@ -1,0 +1,15 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+
+/.quarto/
+.DS_Store
+
+*.dbf
+*.tif
+*.gdb
+
+.dbf
+.tif
+.gdb
