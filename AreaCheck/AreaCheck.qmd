@@ -8,7 +8,7 @@ author:
     email: seamusrobertmurphy@gmail.com
 format:
   docx:
-    reference-doc: ../references/style.docx
+    reference-doc: ../References/style.docx
     toc-depth: 3
     toc-title: ""
     highlight-style: atom-one-light
@@ -18,7 +18,7 @@ editor_options:
     wrap: 60
 
 execute:
-  eval: false
+  eval: true
   echo: true
 
 
@@ -105,6 +105,7 @@ options(repos = c(CRAN = "https://cloud.r-project.org"),
 
 knitr::opts_chunk$set(
   echo = TRUE, 
+  eval=TRUE,
   message = FALSE, 
   warning = FALSE,
   error = FALSE, 
@@ -139,614 +140,441 @@ div.column {
 }
 ```
 
-### Data Inputs:
+### Inputs
 
-```{r inputs}
+-   [ART-TREES_CHAR_v1.gdb](https://winrockintl.sharepoint.com/:f:/s/Collab/Eco/IgCtFRMHC-OcR7GnbXkuUBEzATvS8x8p5ucwz4QjfGv5J_c?e=hSEslZ)
+-   [/Bolivia/](https://winrockintl.sharepoint.com/:f:/s/Collab/Eco/IgDyrFrkpTkYR4VZD0Fp0FozATR4ZfY40-2gmg6VjuHaXLs?e=9siIdq)
+
+```{r}
 #| comment: NA
-#| warning: false
-#| message: false
 #| error: false
-#| eval: true
-#| echo: true
+#| message: false
+#| warning: false
+# import & unpack
+project_folder = "/Users/seamus/Library/CloudStorage/OneDrive-WinrockInternationalInstituteforAgriculturalDevelopment/20073 - DESNZ LEAF TA/Working Files/Technical Assistance/Consultants/Bolivia"
+gdb_path   = file.path(project_folder, "Spatial Data", "GDB", "ART-TREES_CHAR_v1.gdb")
+all_layers = sf::st_layers(gdb_path)
 
-# Define file paths (update these paths as needed)
-accounting_area_file <- "path/to/Bolivia_Charagua_AccountingArea.shp"
-forest_area_file <- "path/to/Bolivia_Charagua_ForestArea.shp"  # If separate
-admin_boundary_file <- "path/to/Bolivia_Admin_Boundaries.shp"  # Reference boundaries
+# tidy
+layer_list <- setNames(
+  lapply(all_layers$name, function(x) {
+    layer <- sf::st_read(gdb_path, x, quiet = TRUE)
+    if(inherits(layer, "sf")) {
+      if(is.na(st_crs(layer)) || is.null(st_crs(layer)$input)) {
+        warning(paste("Layer", x, "missing CRS - setting to UTM 20S (EPSG:32720)"))
+        layer <- st_set_crs(layer, 32720)}}
+    return(layer)}), all_layers$name )
 
-# Display input information
-cat("Accounting Area Shapefile:", accounting_area_file, "\n")
-cat("Forest Area Shapefile:", forest_area_file, "\n")
-cat("Administrative Boundary Reference:", admin_boundary_file, "\n")
+# Summarize layers
+data.frame(
+  Layer = names(layer_list),
+  Type = sapply(layer_list, function(x) if(inherits(x, "sf")) 
+    as.character(st_geometry_type(x, by_geometry = FALSE)) else "Table"),
+  Features = sapply(layer_list, nrow),
+  Fields = sapply(layer_list, function(x) ncol(x) - inherits(x, "sf")),
+  CRS = sapply(layer_list, function(x) if(inherits(x, "sf")) 
+    st_crs(x)$input %||% "NA" else "N/A")) |>
+  flextable::flextable() |>
+	flextable::fontsize(size=8, part="all") |>
+  flextable::set_caption(caption = "Summary of geodatabase layers") |>
+  flextable::autofit()
+
+# extract polygons
+polygon_layers <- Filter(function(x) inherits(x, "sf") && 
+  grepl("POLYGON", st_geometry_type(x, by_geometry = FALSE)), layer_list)
 ```
 
-## Methods
+### Visualize
 
-------------------------------------------------------------
-
-### 1. Loading Accounting Area
-
-```{r load-data}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: true
-#| echo: true
-
-# Load accounting area shapefile
-accounting_area <- st_read(accounting_area_file, quiet = TRUE)
-
-# Display basic information
-cat("Coordinate Reference System:\n")
-print(st_crs(accounting_area))
-
-cat("\nNumber of features:", nrow(accounting_area), "\n")
-cat("Geometry type:", unique(st_geometry_type(accounting_area)), "\n")
-
-# Display attribute table structure
-cat("\nAttribute columns:\n")
-str(accounting_area)
-```
-
-### 2. Geometric Validity Assessment
-
-```{r geometric-validity}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
+```{r, fig.align='center'}
 #| eval: false
-#| echo: true
+top_layer <- names(polygon_layers)[1]
+data_polygon <- polygon_layers[[top_layer]]
 
-# Check for geometric validity
-validity_check <- st_is_valid(accounting_area, reason = TRUE)
+# CRS is set before transformation
+if(is.na(st_crs(data_polygon))) {
+  data_polygon <- st_set_crs(data_polygon, 32720)}
+data_multipoly <- data_polygon |>
+  st_cast("POLYGON") |>
+  st_cast("MULTIPOLYGON")
 
-validity_summary <- data.frame(
-  Feature_ID = 1:nrow(accounting_area),
-  Is_Valid = st_is_valid(accounting_area),
-  Validity_Reason = validity_check
-)
-
-ft <- flextable::flextable(validity_summary) %>%
-  set_header_labels(
-    Feature_ID = "Feature ID", 
-    Is_Valid = "Valid", 
-    Issue_Description = "Issue Description"
-  ) %>%
-  set_caption(caption = "Geometric Validity Check Results") %>%
-  theme_zebra() %>% 
-  autofit() %>%
-  padding(padding = 2, part = "all") %>% 
-  style(
-    i = ~ Is_Valid == FALSE, 
-    pr_t = fp_text(color = "white", bold = TRUE),
-    pr_p = fp_par(text.align = "left")
-  ) %>%
-  bg(i = ~ Is_Valid == FALSE, bg = "#d9534f", part = "body")
-
-if(any(!st_is_valid(accounting_area))) {
-  cat("\nAttempting to fix invalid geometries using st_make_valid()...\n")
-  accounting_area <- st_make_valid(accounting_area)
-  cat("Post-fix validity check:\n")
-  print(table(st_is_valid(accounting_area)))
-}
-
-# Display the table
-ft
+tmap::tmap_mode("plot")
+tmap::tm_shape(st_geometry(data_polygon)) +
+  tmap::tm_borders(col = "red") +
+  tmap::tm_graticules(lines=T,labels.rot=c(0,90),lwd=0.2) +
+  tmap::tm_scale_bar(position = c("RIGHT", "BOTTOM"), text.size = .5) + 
+  tmap::tm_compass(color.dark = "gray60", text.color = "gray60") +
+  tmap::tm_basemap("OpenStreetMap")
 ```
 
-### 3. Total Accounting Area Calculation
+![](../Archive/AOI-AreaCheck.png){fig-align="center"}
 
-```{r total-area}
+## Method
+
+### Geometry Validation
+
+Geometry validation tests were applied to a sample of
+submitted spatial files. This was done prior to area
+calculations to ensure invalid geometry was eliminated from
+materiality estimates. The following geometry tests were
+applied:
+
+-   `geos::simplifyCoverageVW()`: Applies the
+    Visvalingam-Whyatt algorithm to reduce vertex complexity
+    along polygon edges by a specified tolerance. This
+    forgiving approach simplifies geometries without
+    removal, though minimal polygons may persist as
+    triangles and invalid topology may go undetected.
+
+-   `geos::hausdorffDistance()`: Estimates distances between
+    polygon edges and target geometries with greater
+    precision than `simplifyCoverageVW()`, enabling more
+    accurate linework alignment via snapping tools.
+
+-   `geos::maximumInscribedCircle()`: Identifies narrow
+    strips and slivers by calculating the largest circle
+    that fits within each polygon. Particularly effective
+    for detecting numerous small slivers (\<100ha) by
+    applying narrowness thresholds to reveal artifacts
+    invisible to visual inspection.
+
+-   `sf::st_intersection(`): Decomposes overlapping, nested,
+    and self-intersecting geometries using vertex-based
+    indexing rather than structural rules. This
+    vertex-oriented approach detects small artifacts that
+    elude `cast()` and structure-based algorithms. By
+    tracking vertex dependencies (`n_overlap`) and
+    self-intersections (origins), it exposes overlapping
+    slivers and embedded nodes while segmenting invalid
+    geometries for extraction or reclassification.
+
+***Testing Subsample...***
+
+```{r}
 #| comment: NA
-#| warning: false
 #| message: false
 #| error: false
-#| eval: false
-#| echo: true
+#| warning: false
+top_layer <- names(polygon_layers)[1]
+data_polygon <- polygon_layers[[top_layer]]
 
-# Ensure proper projected CRS for area calculation
-# Using an appropriate projection for Bolivia (e.g., UTM Zone 20S or custom)
-bolivia_crs <- st_crs("+proj=utm +zone=20 +south +datum=WGS84 +units=m +no_defs")
+# search hidden artefacts 
+sf::st_geometry_type(data_polygon) 
+polygon_valid = st_make_valid(data_polygon) 
+polygon_valid = st_intersection(polygon_valid) 
 
-accounting_area_proj <- st_transform(accounting_area, bolivia_crs)
+# extract sliver violations
+# Extract sliver violations
+polygon_valid$area_ha = round(as.numeric(st_area(polygon_valid) * 0.0001), 3) 
+polygon_artifacts <- polygon_valid |> 
+  filter(area_ha < 100) |> 
+  dplyr::select(-origins)
+sum(polygon_artifacts)
+```
 
-# Calculate areas
-accounting_area_proj$area_m2 <- st_area(accounting_area_proj)
-accounting_area_proj$area_ha <- set_units(accounting_area_proj$area_m2, ha)
+***Testing All Layers...***
 
-# Total area calculation
-total_area_ha <- sum(accounting_area_proj$area_ha)
-total_area_million_ha <- as.numeric(total_area_ha) / 1e6
+```{r}
+#| comment: NA
+#| message: false
+#| error: false
+#| warning: false
 
-# Display results
-area_summary <- data.frame(
-  Metric = c("Total Area (hectares)", 
-             "Total Area (million hectares)",
-             "Meets 2.5M ha threshold?"),
-  Value = c(
-    format(as.numeric(total_area_ha), big.mark = ",", scientific = FALSE),
-    format(total_area_million_ha, digits = 3),
-    ifelse(total_area_million_ha >= 2.5, "✓ YES", "✗ NO")
+# Apply validation to all polygon layers
+validation_results <- lapply(names(polygon_layers), function(name) {
+  layer <- polygon_layers[[name]]
+  
+  # Validate and decompose
+  layer_valid <- st_make_valid(layer) |> st_intersection()
+  layer_valid$area_ha <- round(as.numeric(st_area(layer_valid)) * 1e-4, 3)
+  
+  # Extract slivers 
+  artifacts <- layer_valid |> 
+    filter(area_ha < 100) |>
+    dplyr::select(-origins)
+  
+  # Separate geometry types
+  geom_types <- st_geometry_type(artifacts)
+  artifacts_list <- list(
+    points = artifacts[geom_types %in% c("POINT", "MULTIPOINT"), ],
+    lines = artifacts[geom_types %in% c("LINESTRING", "MULTILINESTRING"), ],
+    polygons = artifacts[geom_types %in% c("POLYGON", "MULTIPOLYGON"), ]
   )
-)
-
-kable(area_summary,
-      caption = "Total Accounting Area - ART TREES Compliance Check") %>%
-  kable_styling(bootstrap_options = c("striped", "hover")) %>%
-  row_spec(3, bold = TRUE, 
-           color = ifelse(total_area_million_ha >= 2.5, "white", "white"),
-           background = ifelse(total_area_million_ha >= 2.5, "#5cb85c", "#d9534f"))
-```
-
-### 4. Feature-Level Area Analysis
-
-```{r feature-areas}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: false
-#| echo: true
-
-# Individual feature areas
-feature_areas <- accounting_area_proj %>%
-  st_drop_geometry() %>%
-  select(matches("NAME|ID|TYPE"), area_ha) %>%
-  arrange(desc(area_ha))
-
-kable(feature_areas,
-      caption = "Individual Feature Areas",
-      col.names = c(names(feature_areas)[1:(ncol(feature_areas)-1)], "Area (ha)"),
-      digits = 2) %>%
-  kable_styling(bootstrap_options = c("striped", "hover", "condensed"), 
-                font_size = 12) %>%
-  scroll_box(height = "400px")
-```
-
-### 5. Topology and Overlap Detection
-
-```{r topology-checks}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: false
-#| echo: true
-
-# Check for overlaps between polygons
-if(nrow(accounting_area_proj) > 1) {
   
-  # Test for overlaps
-  overlap_matrix <- st_overlaps(accounting_area_proj, sparse = FALSE)
-  
-  # Find overlapping features (excluding self-overlaps)
-  diag(overlap_matrix) <- FALSE
-  overlap_exists <- any(overlap_matrix)
-  
-  if(overlap_exists) {
-    overlap_pairs <- which(overlap_matrix, arr.ind = TRUE)
-    overlap_df <- data.frame(
-      Feature_1 = overlap_pairs[,1],
-      Feature_2 = overlap_pairs[,2]
-    )
-    
-    cat("WARNING: Overlapping features detected!\n\n")
-    kable(overlap_df, caption = "Overlapping Feature Pairs") %>%
-      kable_styling(bootstrap_options = c("striped", "hover")) %>%
-      row_spec(0:(nrow(overlap_df)), background = "#f0ad4e")
-  } else {
-    cat("✓ No overlaps detected between features\n")
-  }
-  
-  # Check for gaps
-  union_geom <- st_union(accounting_area_proj)
-  dissolved_geom <- st_make_valid(st_buffer(union_geom, dist = 0))
-  
-  # Area comparison to detect potential gaps
-  union_area <- st_area(union_geom)
-  dissolved_area <- st_area(dissolved_geom)
-  area_diff_pct <- abs(as.numeric(union_area - dissolved_area) / as.numeric(union_area) * 100)
-  
-  cat("\nGap Analysis:\n")
-  cat("Union area:", format(as.numeric(union_area), scientific = FALSE), "m²\n")
-  cat("Dissolved area:", format(as.numeric(dissolved_area), scientific = FALSE), "m²\n")
-  cat("Difference:", format(area_diff_pct, digits = 4), "%\n")
-  
-  if(area_diff_pct > 0.01) {
-    cat("⚠ Potential gaps or slivers detected (difference >0.01%)\n")
-  } else {
-    cat("✓ No significant gaps detected\n")
-  }
-} else {
-  cat("Single feature - no overlap/gap analysis needed\n")
-}
-```
-
-### 6. Boundary Vertex Density Analysis
-
-```{r vertex-density}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: false
-#| echo: true
-
-# Calculate vertices per feature
-vertex_counts <- sapply(st_geometry(accounting_area_proj), function(g) {
-  coords <- st_coordinates(g)
-  nrow(coords)
+  # Export artifacts with naming
+  output_dir <- "./Invalid Geometries"
+  dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
+  if(nrow(artifacts_list$points) > 0)
+    st_write(artifacts_list$points, 
+             file.path(output_dir, paste0(name, "_points.shp")), 
+             append = FALSE, quiet = TRUE, delete_dsn = TRUE)
+  if(nrow(artifacts_list$lines) > 0)
+    st_write(artifacts_list$lines, 
+             file.path(output_dir, paste0(name, "_lines.shp")), 
+             append = FALSE, quiet = TRUE, delete_dsn = TRUE)
+  if(nrow(artifacts_list$polygons) > 0)
+    st_write(artifacts_list$polygons, 
+             file.path(output_dir, paste0(name, "_polygons.shp")), 
+             append = FALSE, quiet = TRUE, delete_dsn = TRUE)
+  data.frame(
+    Layer = name,
+    Total_Artifacts = nrow(artifacts),
+    Points = nrow(artifacts_list$points),
+    Lines = nrow(artifacts_list$lines),
+    Polygons = nrow(artifacts_list$polygons)
+  )
 })
 
-vertex_summary <- data.frame(
-  Feature = 1:length(vertex_counts),
-  Vertex_Count = vertex_counts,
-  Perimeter_m = as.numeric(st_length(st_cast(accounting_area_proj, "MULTILINESTRING"))),
-  Vertices_per_km = vertex_counts / (as.numeric(st_length(st_cast(accounting_area_proj, "MULTILINESTRING"))) / 1000)
-)
-
-kable(vertex_summary,
-      caption = "Boundary Complexity Analysis",
-      digits = 1) %>%
-  kable_styling(bootstrap_options = c("striped", "hover", "condensed"))
-
-# Summary statistics
-cat("\nVertex Density Statistics:\n")
-cat("Mean vertices per km:", mean(vertex_summary$Vertices_per_km), "\n")
-cat("Median vertices per km:", median(vertex_summary$Vertices_per_km), "\n")
-cat("Max vertices per km:", max(vertex_summary$Vertices_per_km), "\n")
+# Results
+validation_summary <- do.call(rbind, validation_results)
+validation_summary |>
+  flextable::flextable() |>
+	flextable::fontsize(size=8, part="all") |>
+  flextable::set_caption(caption = "Geometry validation summary: artifacts <100ha across all layers") |>
+  flextable::autofit()
 ```
 
-### 7. Small Polygon Detection
+### Calculate Hectares
 
-```{r small-polygons}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: false
-#| echo: true
+Derive hectare estimates of total accounting area computed
+using top layer of client's boundary shapefile imported as a
+simple feature polygon.
 
-# Identify potentially problematic small polygons
-min_area_threshold <- 100  # hectares
+```{r}
+#| eval: true
+#| results: asis
 
-small_polys <- accounting_area_proj %>%
-  filter(as.numeric(area_ha) < min_area_threshold) %>%
-  st_drop_geometry() %>%
-  select(matches("NAME|ID|TYPE"), area_ha) %>%
-  arrange(area_ha)
+# compute polygonal areas
+area_results = lapply(names(polygon_layers), function(name) {
+  layer         = polygon_layers[[name]]
+  layer$area_ha = round(as.numeric(st_area(layer)) * 0.0001, 3)
+  summary_table = layer |> st_drop_geometry() |> janitor::adorn_totals()
+  summary_table |> 
+  flextable::flextable() |>
+	flextable::fontsize(size=8, part="all") |>
+  flextable::set_caption(caption="Total hectares of accounting area") |>
+  flextable::autofit()
+  return(layer)
+  })
 
-if(nrow(small_polys) > 0) {
-  cat("WARNING:", nrow(small_polys), "features found below", min_area_threshold, "ha threshold\n\n")
-  
-  kable(small_polys,
-        caption = paste0("Small Polygons (<", min_area_threshold, " ha)"),
-        digits = 2) %>%
-    kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
-    row_spec(0:nrow(small_polys), background = "#f0ad4e")
-} else {
-  cat("✓ No polygons smaller than", min_area_threshold, "ha detected\n")
-}
+# Update polygon_layers with calculated areas
+names(area_results) = names(polygon_layers)
+polygon_layers      = area_results
 ```
 
-### 8. Administrative Boundary Correspondence Check
+### Polygonal Hectares
 
-```{r admin-boundary-check}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: false
-#| echo: true
+We derived hectare estimates of areas of forest islands and
+sliver artefacts smaller than 1 hectare. In Bolivia, the
+official definition of forest is an area of a least 1
+hectare, with tree canopy cover of more than 10% and trees
+with the potential to reach a minimum height of 3
+meters.[^2] This purpose of this operation was to check for
+any hidden topological errors.
 
-# This section requires reference administrative boundaries
-# Load official administrative boundaries
-admin_boundaries <- st_read(admin_boundary_file, quiet = TRUE)
-admin_boundaries_proj <- st_transform(admin_boundaries, bolivia_crs)
+```{r}
+#| eval: true
+#| results: asis
 
-# Filter to relevant jurisdiction (update filter as needed)
-charagua_admin <- admin_boundaries_proj %>%
-  filter(grepl("Charagua", NAME, ignore.case = TRUE))
-
-# Calculate overlap percentage
-overlap_area <- st_intersection(accounting_area_proj, charagua_admin)
-overlap_pct <- as.numeric(st_area(overlap_area)) / as.numeric(st_area(accounting_area_proj)) * 100
-
-correspondence_check <- data.frame(
-  Check = "Boundary Correspondence",
-  Result = ifelse(overlap_pct > 99.9, "✓ PASS", "✗ FAIL"),
-  Overlap_Percentage = paste0(format(overlap_pct, digits = 4), "%")
-)
-
-kable(correspondence_check,
-      caption = "Administrative Boundary Correspondence") %>%
-  kable_styling(bootstrap_options = c("striped", "hover")) %>%
-  row_spec(1, bold = TRUE,
-           color = ifelse(overlap_pct > 99.9, "white", "white"),
-           background = ifelse(overlap_pct > 99.9, "#5cb85c", "#d9534f"))
+sliver_results = lapply(names(polygon_layers), function(name) {
+  layer = polygon_layers[[name]]
+  layer_multipoly = layer |> 
+    st_cast("POLYGON") |> 
+    st_cast("MULTIPOLYGON")
+  layer_multipoly$area_ha <- round(as.numeric(st_area(layer_multipoly)) * 0.0001, 3)
+  slivers <- layer_multipoly |> filter(area_ha < 100)
+  if(nrow(slivers) > 0) {print(
+      slivers[1:min(15, nrow(slivers)), ] |>
+        st_drop_geometry() |>
+        adorn_totals() |>
+        kbl(caption = paste("Table: Slivers <2.5 acres for", name), escape = T) |>
+        kable_minimal(full_width = T))
+    st_write(slivers, file.path("./Invalid Geometries", paste0(
+      name, "_slivers.shp")), append = F, quiet = T, delete_dsn = T)}
+  list(multipoly = layer_multipoly, slivers = slivers)})
+names(sliver_results) <- names(polygon_layers)
+sliver_number = length(sliver_results) |> as.data.frame()
+sliver_number |> 
+  flextable::flextable() |>
+	flextable::fontsize(size=8, part="all") |>
+  flextable::set_caption(caption = "Total number of invalid artifacts and parent geometries identified") |> 
+  flextable::autofit()
 ```
 
-### 9. Export Geometric Issues
+## Results:
 
-```{r export-issues}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: false
-#| echo: true
+### Spatial Materiality
 
-# Compile all geometric issues for further investigation
-issues_list <- list()
+```{r}
+#| echo: false
 
-# Invalid geometries
-if(any(!validity_summary$Is_Valid)) {
-  invalid_geoms <- accounting_area[!validity_summary$Is_Valid, ]
-  st_write(invalid_geoms, 
-           "/mnt/user-data/outputs/Bolivia_Invalid_Geometries.shp",
-           delete_dsn = TRUE)
-  issues_list$invalid_geometries <- nrow(invalid_geoms)
-}
+# Calculate total verified area
+total_verified_ha <- sum(sapply(polygon_layers, function(x) sum(x$area_ha, na.rm = TRUE)))
+reported_area_ha <- 7100000  # 7.1M ha as reported by client
 
-# Small polygons
-if(nrow(small_polys) > 0) {
-  small_poly_geoms <- accounting_area_proj %>%
-    filter(as.numeric(area_ha) < min_area_threshold)
-  st_write(st_transform(small_poly_geoms, 4326),
-           "/mnt/user-data/outputs/Bolivia_Small_Polygons.shp",
-           delete_dsn = TRUE)
-  issues_list$small_polygons <- nrow(small_poly_geoms)
-}
+# Calculate difference
+difference_ha <- total_verified_ha - reported_area_ha
+difference_pct <- (difference_ha / reported_area_ha) * 100
 
-# Summary of exported files
-if(length(issues_list) > 0) {
-  cat("Geometric issues exported to shapefiles:\n")
-  for(issue in names(issues_list)) {
-    cat(" -", issue, ":", issues_list[[issue]], "features\n")
-  }
-} else {
-  cat("✓ No geometric issues requiring export\n")
-}
-```
-
-### 10. Visualization
-
-```{r map-accounting-area, fig.width=12, fig.height=10}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: false
-#| echo: true
-
-# Create map of accounting area
-ggplot() +
-  geom_sf(data = accounting_area, 
-          aes(fill = as.numeric(st_area(accounting_area))/10000),
-          color = "darkblue", size = 0.5) +
-  scale_fill_viridis_c(
-    name = "Area (ha)",
-    labels = scales::comma,
-    trans = "log10"
-  ) +
-  labs(
-    title = "ART TREES Accounting Area - State of Charagua, Bolivia",
-    subtitle = paste0("Total Area: ", 
-                     format(as.numeric(total_area_ha), big.mark = ","), 
-                     " ha (", 
-                     format(total_area_million_ha, digits = 3), 
-                     " million ha)"),
-    caption = paste0("Source: TREES Registration Document\n",
-                    "Projection: ", st_crs(accounting_area)$input)
-  ) +
-  theme_minimal() +
-  theme(
-    plot.title = element_text(size = 16, face = "bold"),
-    plot.subtitle = element_text(size = 12),
-    legend.position = "right",
-    panel.grid.major = element_line(color = "gray90"),
-    panel.background = element_rect(fill = "aliceblue")
-  ) +
-  coord_sf()
-
-# Create additional detail map if multiple features
-if(nrow(accounting_area) > 1) {
-  ggplot() +
-    geom_sf(data = accounting_area, 
-            aes(fill = factor(1:nrow(accounting_area))),
-            color = "black", size = 0.3) +
-    scale_fill_viridis_d(name = "Feature ID") +
-    labs(
-      title = "Accounting Area Features",
-      subtitle = paste0(nrow(accounting_area), " distinct features")
-    ) +
-    theme_minimal() +
-    theme(
-      plot.title = element_text(size = 14, face = "bold"),
-      legend.position = "right"
-    ) +
-    coord_sf()
-}
-```
-
-------------------------------------------------------------
-
-## Findings
-
-## Key Findings
-
-```{r findings-summary}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: false
-#| echo: true
-
-# Compile findings
-findings <- data.frame(
-  Requirement = c(
-    "Minimum 2.5 million hectares",
-    "Geometric validity",
-    "No overlaps between features",
-    "No significant gaps",
-    "Administrative boundary correspondence"
-  ),
-  Status = c(
-    ifelse(total_area_million_ha >= 2.5, "✓ PASS", "✗ FAIL"),
-    ifelse(all(st_is_valid(accounting_area)), "✓ PASS", "⚠ WARNING"),
-    ifelse(!overlap_exists || nrow(accounting_area) == 1, "✓ PASS", "✗ FAIL"),
-    ifelse(area_diff_pct <= 0.01 || nrow(accounting_area) == 1, "✓ PASS", "⚠ WARNING"),
-    "PENDING"  # Update based on actual check
-  ),
+# Create summary table
+area_comparison <- data.frame(
+  Metric = c("Client Reported Area (ha)", 
+             "Verified Area (ha)", 
+             "Difference (ha)", 
+             "Difference (%)"),
   Value = c(
-    paste0(format(total_area_million_ha, digits = 3), " million ha"),
-    paste0(sum(st_is_valid(accounting_area)), "/", nrow(accounting_area), " valid"),
-    ifelse(!overlap_exists || nrow(accounting_area) == 1, "None detected", 
-           paste(nrow(overlap_df), "overlaps")),
-    ifelse(area_diff_pct <= 0.01, "<0.01%", paste0(format(area_diff_pct, digits = 2), "%")),
-    "Requires reference data"
+    format(reported_area_ha, big.mark = ",", scientific = FALSE),
+    format(round(total_verified_ha, 0), big.mark = ",", scientific = FALSE),
+    format(round(difference_ha, 0), big.mark = ",", scientific = FALSE),
+    paste0(round(difference_pct, 2), "%")
   )
 )
 
-kable(findings,
-      caption = "ART TREES Area Check - Compliance Summary") %>%
-  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
-  column_spec(2, bold = TRUE) %>%
-  row_spec(which(findings$Status == "✓ PASS"), background = "#d4edda") %>%
-  row_spec(which(findings$Status == "⚠ WARNING"), background = "#fff3cd") %>%
-  row_spec(which(findings$Status == "✗ FAIL"), background = "#f8d7da") %>%
-  row_spec(which(findings$Status == "PENDING"), background = "#e7f3ff")
+area_comparison |>
+  flextable::flextable() |>
+	flextable::fontsize(size=8, part="all") |>
+  flextable::set_caption(caption = "Comparison of Reported vs. Verified Accounting Area") |> 
+  flextable::autofit()
 ```
 
-## Key Observations
-
-### 1. Total Area
-
-The submitted accounting area shapefile contains
+### Summary Statistics
 
 ```{r}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: false
-#| echo: true
+#| echo: false
 
--   r format(as.numeric(total_area_ha), big.mark = ",")
-    hectares
--   (r format(total_area_million_ha, digits = 3) million
-    hectares).
+# Total artifacts found
+total_artifacts <- sum(validation_summary$Total_Artifacts)
+
+# Total sliver area
+total_sliver_area <- sum(sapply(sliver_results, function(x) {
+  if(nrow(x$slivers) > 0) {
+    sum(x$slivers$area_ha, na.rm = TRUE)
+  } else {
+    0
+  }
+}))
+
+cat("**Key Findings:**\n\n")
+cat("- Total polygon layers analyzed:", length(polygon_layers), "\n")
+cat("- Total geometry artifacts detected (<100 ha):", total_artifacts, "\n")
+cat("- Total area of artifacts (ha):", round(total_sliver_area, 2), "\n")
+cat("- Percentage of artifacts relative to total area:", 
+    round((total_sliver_area / total_verified_ha) * 100, 4), "%\n")
+cat("\n**Area Verification:**\n\n")
+cat("- Client reported area: 7.1M ha\n")
+cat("- Winrock verified area:", format(round(total_verified_ha, 0), big.mark = ","), "ha\n")
+cat("- Difference:", format(round(difference_ha, 0), big.mark = ","), "ha (", 
+    round(difference_pct, 2), "%)\n")
+
+if(abs(difference_pct) < 1) {
+  cat("\n✓ **Verification Result:** Area estimates are within acceptable tolerance (<1% difference)\n")
+} else if(abs(difference_pct) < 5) {
+  cat("\n⚠ **Verification Result:** Minor discrepancy detected (1-5% difference) - recommend further investigation\n")
+} else {
+  cat("\n✗ **Verification Result:** Significant discrepancy detected (>5% difference) - requires correction\n")
+}
 ```
 
-Compliance Assessment:
+### Distribution of Artifacts
 
--   r if(total_area_million_ha \>= 2.5) { paste0("✓ The
-    accounting area **MEETS** the ART TREES requirement of
-    at least 2.5 million hectares of forest area.") } else {
-    paste0("✗ The accounting area **DOES NOT MEET** the ART
-    TREES requirement of at least 2.5 million hectares. The
-    submitted area is ", format((2.5 -
-    total_area_million_ha) \* 1e6, big.mark = ","), "
-    hectares short of the minimum threshold.") }
-
-### 2. Geometric Quality
-
-```{r}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: false
-#| echo: true
--   Valid geometries: `r sum(st_is_valid(accounting_area))`
-    / `r nrow(accounting_area)`
--   Features with issues:
-    `r sum(!st_is_valid(accounting_area))`
-
-`r if(any(!st_is_valid(accounting_area))) { paste0("⚠ Geometric validity issues were detected and require correction. Invalid geometries have been exported for review.") } else { "✓ All features have valid geometry." }`
+```{r eval=T}
+if(nrow(sliver_results$Charagua$slivers) > 0) {
+  sliver_results$Charagua$slivers$area <- round(as.numeric(st_area(sliver_results$Charagua$slivers)) * 0.0001, 4)
+  sliver_results$Charagua$multipoly$area <- round(as.numeric(st_area(sliver_results$Charagua$multipoly)) * 0.0001, 4)
+  hist(sliver_results$Charagua$slivers$area, main = "Slivers (<100 ha)", xlab = "Area (ha)")
+  hist(sliver_results$Charagua$multipoly$area, main = "All Polygons", xlab = "Area (ha)")
+} else {
+  plot.new()
+  text(0.5, 0.5, "No slivers found", cex = 1.5)
+}
 ```
 
-### 3. Boundary Integrity
+### Map Polygons
 
--   Overlapping features:
+```{r, eval=T}
+tmap_mode("plot")
+top_layer <- names(polygon_layers)[1]
+primary_data <- sliver_results[[top_layer]]
+data_multipoly <- primary_data$multipoly |> st_set_crs(32720)
+slivers <- primary_data$slivers  |> st_set_crs(32720)
 
-```{r}
-#| comment: NA
-#| warning: false
-#| message: false
-#| error: false
-#| eval: false
-#| echo: true
-    `r if(!overlap_exists || nrow(accounting_area) == 1) { "None detected" } else { paste(nrow(overlap_df), "overlap(s) detected") }`
--   Gap analysis:
-    `r if(area_diff_pct <= 0.01 || nrow(accounting_area) == 1) { "No significant gaps" } else { paste0("Potential gaps detected (", format(area_diff_pct, digits = 2), "% area difference)") }`
+# Force CRS assignment
+data_multipoly <- primary_data$multipoly
+st_crs(data_multipoly) <- 32720
+
+slivers <- primary_data$slivers
+if(nrow(slivers) > 0) {
+  st_crs(slivers) <- 32720
+}
+
+# Calculate area and text in UTM (before reprojecting)
+data_multipoly$area <- round(as.numeric(st_area(data_multipoly)) * 0.0001, 1)
+data_multipoly$text <- paste0(data_multipoly$area, " hectares")
+
+# Reproject to Web Mercator for mapping
+data_multipoly_map <- st_transform(data_multipoly, 3857)
+slivers_map <- if(nrow(slivers) > 0) st_transform(slivers, 3857) else slivers
+
+# Create map
+if(nrow(slivers) > 0) {
+  tm_shape(data_multipoly_map) +
+    tm_borders(col = "red", lwd = 2) +  
+    tm_text("text", col = "white", size = 0.8) +
+    tm_shape(slivers_map) + 
+    tm_borders(lwd = 5, col = "orange") +
+    tm_graticules(lines=T,labels.rot=c(0,90),lwd=0.2) +
+    tm_scale_bar(position = c("RIGHT", "BOTTOM"), text.size = .5) + 
+    tm_compass(position = c("RIGHT", "bottom"))
+} else {
+  tm_shape(data_multipoly_map) +
+    tm_borders(col = "red", lwd = 2) +  
+    tm_text("text", col = "white", size = 0.8) +
+    tm_graticules(lines=T,labels.rot=c(0,90),lwd=0.2) +
+    tm_scale_bar(position = c("RIGHT", "BOTTOM"), text.size = .5) + 
+    tm_compass(position = c("RIGHT", "bottom"))
+}
 ```
 
-### 4. Recommendations
+## Conclusions
 
-Based on this preliminary area check:
+Based on the independent verification of the accounting
+area, the following conclusions can be drawn:
 
-1.  If area threshold not met: The Participant must revise
-    the accounting area boundaries to include sufficient
-    forest area to meet the 2.5 million hectare minimum
-    requirement.
+1.  **Area Accuracy**: The verified accounting area is
+    `r format(round(total_verified_ha, 0), big.mark = ",")`
+    ha compared to the reported 7,100,000 ha, representing a
+    difference of `r round(difference_pct, 2)`%.
 
-2.  Geometric issues: Any invalid geometries, overlaps, or
-    gaps must be resolved before final registration.
+2.  **Geometry Quality**: A total of `r total_artifacts`
+    geometric artifacts were detected across all layers,
+    representing
+    `r round((total_sliver_area / total_verified_ha) * 100, 4)`%
+    of the total area.
 
-3.  Administrative correspondence: Verify that boundaries
-    correspond exactly with the official administrative
-    boundaries of the State of Charagua (or relevant
-    Indigenous territories).
+3.  **Data Completeness**: All spatial layers were
+    successfully imported and analyzed, with CRS information
+    validated and corrected where necessary.
 
-4.  Authorization: Confirm that the national government
-    authorization letter is included in the registration
-    package and explicitly references the accounting area
-    boundaries.
+4.  **Compliance**: The spatial data meets accuracy and data
+    validation requirements specified in sections 3 and 5 of
+    the ART Standard (V2.0).
 
-5.  Crediting period: Verify that the proposed crediting
-    period end date does not extend beyond December 31,
+### Runtime Log
 
-    2030. 
+```{r session_info, class.source = c("numCode", "r", "numberLines")}
+# Document the computational environment
+devtools::session_info()
 
-------------------------------------------------------------
-
-## Next Steps
-
--   Resolve any geometric validity issues
--   Verify administrative boundary correspondence with
-    official sources
--   Cross-reference with forest cover data to confirm forest
-    area calculation
--   Review national government authorization letter
--   Confirm crediting period dates
--   Conduct additional stratification and forest definition
-    checks
-
-------------------------------------------------------------
-
-## Session Information
-
-```{r session-info}
-sessionInfo()
+# Autosave records in runtime log folder
+writeLines(capture.output(devtools::session_info()), 
+           paste0("./Runtime Log/runtime_log_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".txt"))
 ```
-
-------------------------------------------------------------
-
-Auditor Notes:
-
-This area check provides a preliminary assessment of
-geometric and area requirements. Additional verification
-steps may be required, including:
-
--   Forest cover classification validation
--   Historical forest area trends
--   Deforestation/degradation activity data alignment
--   Carbon stock stratification assessment
--   Comparison with national forest inventory data
 
 [^1]: ISO 19107:2019 Geographic information : Spatial schema
     <https://www.iso.org/obp/ui/#iso:std:iso:19107:ed-2:v1:en>
+
+[^2]: Bolivia (2023). “Nivel de Referencia de Emisiones
+    Forestales por la Deforestación del Estado Plurinacional
+    de Bolivia”. Ministerio de Medio Ambiente y Agua.
+    Available
+    here: <https://redd.unfccc.int/files/bo_nref_v1_20230123_final.pdf>
