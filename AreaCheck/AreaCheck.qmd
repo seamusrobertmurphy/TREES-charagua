@@ -1,40 +1,49 @@
 ---
 title: "Accounting Area Check"
 subtitle: "Data Preprocessing and DTM Generation"
-date: 2021-12-05
+date: today
 author: 
   - name: Seamus Murphy
     orcid: 0000-0002-1792-0351 
     email: seamusrobertmurphy@gmail.com
-
-execute:
-  eval: false
-  echo: true
 format:
   docx:
-    toc: true
-    toc-location: right
+    reference-doc: ../references/style.docx
     toc-depth: 3
-    toc-title: "**On this page**"
-    highlight-style: pygments
-    page-layout: article
+    toc-title: ""
+    highlight-style: atom-one-light
 
 editor_options: 
   markdown: 
     wrap: 60
 
+execute:
+  eval: false
+  echo: true
+
+
 engine: knitr
 citeproc: true
 ---
 
-## Objective & Scope
+## Objective
+
+------------------------------------------------------------
 
 This document serves as a reference to methods applied in
-the area check for the State of Charagua, Bolivia submission
-to the Architecture for REDD+ Transactions (ART) TREES
-Program.
+the spatial and geomtry checks applied to verify the
+project's accounting area estimates and data geometry
+reported in section 4 of the submitted TRD, which was
+estimated to include 7.1M ha of land and 6.4M ha of forest
+across the full extent of the Indigenous Territory of
+Charagua. Area checks were carried out in conformance with
+sections 3 and 5 of the ART Standard (V2.0) requiring
+accurate reporting of project and strata areas. Geometry
+checks examined internal topology rules and vertical
+integration, schema and domain conformity for compliance
+with OGC Standard (ISO, 2019).[^1]
 
-This audit verifies compliance with ART TREES Version 2.0
+The following assesses compliance with ART TREES Version 2.0
 requirements for accounting area boundaries, particularly:
 
 -   Section 3.1.1 Subnational Accounting Requirements:
@@ -47,9 +56,10 @@ requirements for accounting area boundaries, particularly:
     -   National government authorization for subnational
         participant
 
-The following tests evaluate the submitted accounting area
-shapefiles against these requirements and assess geometric
-validity, area calculations, and potential boundary issues.
+Submitted shapefiles of accounting area layout were
+evaluated against the above requirements and assessed in
+terms of their geometric validity, area calculations, and
+potential boundary issues.
 
 ### Environment Setup {.unnumbered}
 
@@ -64,7 +74,7 @@ easypackages::packages(
   "cols4all", 
   "dplyr",
   "exactextractr","elevatr", 
-  "forestdata",
+  "forestdata", "flextable",
   "geos", "ggplot2", "ggstats", "ggspatial", "ggmap", "giscoR", 
   "hdf5r", "httr", "httr2", "htmltools",
   "knitr", "kableExtra",
@@ -136,7 +146,7 @@ div.column {
 #| warning: false
 #| message: false
 #| error: false
-#| eval: false
+#| eval: true
 #| echo: true
 
 # Define file paths (update these paths as needed)
@@ -150,9 +160,9 @@ cat("Forest Area Shapefile:", forest_area_file, "\n")
 cat("Administrative Boundary Reference:", admin_boundary_file, "\n")
 ```
 
-------------------------------------------------------------
-
 ## Methods
+
+------------------------------------------------------------
 
 ### 1. Loading Accounting Area
 
@@ -161,7 +171,7 @@ cat("Administrative Boundary Reference:", admin_boundary_file, "\n")
 #| warning: false
 #| message: false
 #| error: false
-#| eval: false
+#| eval: true
 #| echo: true
 
 # Load accounting area shapefile
@@ -198,20 +208,32 @@ validity_summary <- data.frame(
   Validity_Reason = validity_check
 )
 
-kable(validity_summary, 
-      caption = "Geometric Validity Check Results",
-      col.names = c("Feature ID", "Valid", "Issue Description")) %>%
-  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
-  row_spec(which(!validity_summary$Is_Valid), bold = TRUE, color = "white", background = "#d9534f")
+ft <- flextable::flextable(validity_summary) %>%
+  set_header_labels(
+    Feature_ID = "Feature ID", 
+    Is_Valid = "Valid", 
+    Issue_Description = "Issue Description"
+  ) %>%
+  set_caption(caption = "Geometric Validity Check Results") %>%
+  theme_zebra() %>% 
+  autofit() %>%
+  padding(padding = 2, part = "all") %>% 
+  style(
+    i = ~ Is_Valid == FALSE, 
+    pr_t = fp_text(color = "white", bold = TRUE),
+    pr_p = fp_par(text.align = "left")
+  ) %>%
+  bg(i = ~ Is_Valid == FALSE, bg = "#d9534f", part = "body")
 
-# Fix invalid geometries if needed
 if(any(!st_is_valid(accounting_area))) {
   cat("\nAttempting to fix invalid geometries using st_make_valid()...\n")
   accounting_area <- st_make_valid(accounting_area)
-  
   cat("Post-fix validity check:\n")
   print(table(st_is_valid(accounting_area)))
 }
+
+# Display the table
+ft
 ```
 
 ### 3. Total Accounting Area Calculation
@@ -551,7 +573,7 @@ if(nrow(accounting_area) > 1) {
 
 ------------------------------------------------------------
 
-# Findings
+## Findings
 
 ## Key Findings
 
@@ -601,7 +623,7 @@ kable(findings,
 
 ## Key Observations
 
-### 1. Total Accounting Area
+### 1. Total Area
 
 The submitted accounting area shapefile contains
 
@@ -650,6 +672,7 @@ Compliance Assessment:
 ### 3. Boundary Integrity
 
 -   Overlapping features:
+
 ```{r}
 #| comment: NA
 #| warning: false
@@ -724,3 +747,6 @@ steps may be required, including:
 -   Deforestation/degradation activity data alignment
 -   Carbon stock stratification assessment
 -   Comparison with national forest inventory data
+
+[^1]: ISO 19107:2019 Geographic information : Spatial schema
+    <https://www.iso.org/obp/ui/#iso:std:iso:19107:ed-2:v1:en>
